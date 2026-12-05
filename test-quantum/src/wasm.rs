@@ -10,6 +10,10 @@ extern "C" {
     fn get_random_values(buf: &mut [u8]) -> Result<(), JsValue>;
 }
 
+pub(crate) fn fill_random(buf: &mut [u8]) -> Result<(), String> {
+    get_random_values(buf).map_err(|_| "crypto.getRandomValues failed".to_string())
+}
+
 #[wasm_bindgen]
 pub struct PqWallet {
     inner: Wallet,
@@ -55,6 +59,24 @@ impl PqWallet {
         hex::encode(self.inner.public_key())
     }
 
+    /// Hex public encryption bundle (secp256k1 || ML-KEM-1024, 1601 bytes).
+    #[wasm_bindgen(getter, js_name = encryptionKey)]
+    pub fn encryption_key(&self) -> String {
+        hex::encode(self.inner.encryption_public_key())
+    }
+
+    /// Open a hex hybrid envelope sealed to this wallet; returns the UTF-8 plaintext.
+    #[wasm_bindgen(js_name = openEnvelope)]
+    pub fn open_envelope(&self, context: &str, envelope_hex: &str) -> Result<String, JsValue> {
+        let envelope =
+            unhex(envelope_hex).ok_or_else(|| JsValue::from_str("envelope is not hex"))?;
+        let plain = self
+            .inner
+            .open_envelope(context, &envelope)
+            .map_err(|e| JsValue::from_str(&e))?;
+        String::from_utf8(plain).map_err(|_| JsValue::from_str("plaintext is not UTF-8 text"))
+    }
+
     /// Sign a UTF-8 message; returns the hex signature (4627 bytes).
     pub fn sign(&self, message: &str) -> String {
         hex::encode(self.inner.sign(message.as_bytes()))
@@ -85,6 +107,20 @@ pub fn verify(
     out.push(&JsValue::from_bool(v.address_matches));
     out.push(&JsValue::from_str(&v.derived_address));
     out
+}
+
+/// Seal UTF-8 `plaintext` to a hex public encryption bundle; returns the hex envelope.
+#[wasm_bindgen(js_name = sealEnvelope)]
+pub fn seal_envelope(
+    recipient_key_hex: &str,
+    context: &str,
+    plaintext: &str,
+) -> Result<String, JsValue> {
+    let recipient =
+        unhex(recipient_key_hex).ok_or_else(|| JsValue::from_str("recipient key is not hex"))?;
+    crate::envelope::seal(&recipient, context, plaintext.as_bytes())
+        .map(hex::encode)
+        .map_err(|e| JsValue::from_str(&e))
 }
 
 #[wasm_bindgen(js_name = chainId)]

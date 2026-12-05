@@ -20,8 +20,17 @@ use ml_dsa::{
 };
 use sha3::{Digest, Keccak256, Sha3_256};
 
+pub mod envelope;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
+
+/// Fill `buf` from the platform CSPRNG (OS, or Web Crypto under WASM).
+pub fn fill_random(buf: &mut [u8]) -> Result<(), String> {
+    #[cfg(target_arch = "wasm32")]
+    return wasm::fill_random(buf);
+    #[cfg(not(target_arch = "wasm32"))]
+    return getrandom::fill(buf).map_err(|e| format!("no OS randomness: {e}"));
+}
 
 /// Cronos EVM mainnet chain id.
 pub const CRONOS_MAINNET_CHAIN_ID: u64 = 25;
@@ -37,6 +46,7 @@ const SEED_DOMAIN: &[u8] = b"test-quantum/ml-dsa-87/seed/v1";
 pub struct Wallet {
     mnemonic: Mnemonic,
     signing_key: SigningKey<MlDsa87>,
+    envelope_keys: envelope::EnvelopeKeys,
 }
 
 impl Wallet {
@@ -65,6 +75,7 @@ impl Wallet {
         Self {
             mnemonic,
             signing_key,
+            envelope_keys: envelope::EnvelopeKeys::from_seed(&bip39_seed),
         }
     }
 
@@ -80,6 +91,17 @@ impl Wallet {
     /// EIP-55 checksummed 0x address derived from the public key.
     pub fn address(&self) -> String {
         address_from_public_key(&self.public_key()).expect("own public key is valid")
+    }
+
+    /// Public encryption bundle (secp256k1 || ML-KEM-1024, 1601 bytes) that
+    /// others seal envelopes to.
+    pub fn encryption_public_key(&self) -> Vec<u8> {
+        self.envelope_keys.public_bundle()
+    }
+
+    /// Open a hybrid envelope sealed to this wallet for `context`.
+    pub fn open_envelope(&self, context: &str, envelope: &[u8]) -> Result<Vec<u8>, String> {
+        self.envelope_keys.open(context, envelope)
     }
 
     /// Sign a message (deterministic ML-DSA.Sign, empty context). 4627 bytes.

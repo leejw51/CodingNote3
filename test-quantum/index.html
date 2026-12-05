@@ -71,6 +71,27 @@
   <div id="rAddr" class="res"></div>
 </section>
 
+<section>
+  <h2>4 · Hybrid envelope (secp256k1 ECDH + ML-KEM-1024)</h2>
+  <small>Encrypts a secret (e.g. a room key) to a wallet's public encryption key. Only the wallet holding the matching
+  mnemonic can open it. The key is derived from both an ECDH and an ML-KEM shared secret, so it stays safe unless both
+  are broken. To test a second recipient: copy this key, generate another wallet, paste the key back and seal; Open then
+  fails because the new wallet is not the recipient.</small>
+  <label>Recipient public encryption key (<span id="eklen">0</span> bytes, hex) — defaults to this wallet</label>
+  <textarea id="enckey" rows="3" spellcheck="false"></textarea>
+  <label>Context (bound into the envelope, like the messenger's <code>room:epoch</code>)</label>
+  <input id="context" value="room-42:1" spellcheck="false" />
+  <label>Secret to seal</label>
+  <textarea id="secret" rows="2">my secret room key</textarea>
+  <button id="seal" disabled>Seal</button> <small id="sealTime"></small>
+  <label>Envelope (<span id="envlen">0</span> bytes, hex)</label>
+  <textarea id="envelope" rows="6" spellcheck="false"></textarea>
+  <button id="open" disabled>Open with this wallet</button>
+  <div id="rOpen" class="res"></div>
+  <label>Opened secret (<span id="openlen">0</span> bytes) — what the wallet decrypted</label>
+  <textarea id="opened" rows="2" readonly spellcheck="false"></textarea>
+</section>
+
 <script type="module">
   const $ = (id) => document.getElementById(id);
   let wasm, wallet;
@@ -87,6 +108,11 @@
     $('signature').value = ''; $('siglen').textContent = 0; $('signTime').textContent = '';
     $('rSig').textContent = ''; $('rAddr').textContent = '';
     $('sign').disabled = false;
+    $('enckey').value = w.encryptionKey;
+    $('eklen').textContent = w.encryptionKey.length / 2;
+    $('envelope').value = ''; $('envlen').textContent = 0; $('sealTime').textContent = ''; $('rOpen').textContent = '';
+    showOpened('');
+    $('seal').disabled = false; $('open').disabled = false;
   }
   function guard(fn) {
     return () => { $('walletErr').textContent = ''; try { fn(); } catch (e) { $('walletErr').textContent = String(e); } };
@@ -121,6 +147,30 @@
     setRes($('rAddr'), addrOk, `Address matches public key (${derived})`,
       `Address does NOT match public key (key hashes to ${derived || 'n/a'})`);
   };
+
+  const showOpened = (text) => {
+    $('opened').value = text;
+    $('openlen').textContent = new TextEncoder().encode(text).length;
+  };
+  $('seal').onclick = () => {
+    $('rOpen').textContent = ''; showOpened('');
+    try {
+      const t = performance.now();
+      const env = wasm.sealEnvelope($('enckey').value, $('context').value, $('secret').value);
+      $('envelope').value = env;
+      $('envlen').textContent = env.length / 2;
+      $('sealTime').textContent = `sealed in ${(performance.now() - t).toFixed(1)} ms`;
+    } catch (e) { setRes($('rOpen'), false, '', 'Seal failed: ' + e); }
+  };
+  $('open').onclick = () => {
+    try {
+      const plain = wasm_open();
+      showOpened(plain);
+      const same = plain === $('secret').value;
+      setRes($('rOpen'), true, 'Opened: ' + plain + (same ? ' (matches the secret above)' : ' (differs from the secret above)'), '');
+    } catch (e) { showOpened(''); setRes($('rOpen'), false, '', 'Cannot open: ' + e); }
+  };
+  const wasm_open = () => wallet.openEnvelope($('context').value, $('envelope').value);
 
   function start() {
     wasm = window.wasmBindings;
