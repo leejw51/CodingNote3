@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ML-DSA-87 Post-Quantum Wallet (Cronos)</title>
+<link data-trunk rel="rust" href="Cargo.toml" data-bindgen-target="web" />
+<style>
+  :root { color-scheme: light dark; --ok:#1a9c50; --bad:#d23b3b; --line:#8884; }
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.4rem; margin-bottom: .2rem; }
+  h2 { font-size: 1.05rem; margin: 0 0 .6rem; }
+  section { border: 1px solid var(--line); border-radius: 10px; padding: 1rem; margin: 1rem 0; }
+  label { display: block; font-size: .8rem; opacity: .7; margin-top: .7rem; }
+  textarea, input { width: 100%; box-sizing: border-box; font: 13px ui-monospace, Menlo, monospace;
+    padding: .5rem; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+  textarea { resize: vertical; }
+  button { font: inherit; padding: .45rem .9rem; border-radius: 6px; border: 1px solid var(--line); cursor: pointer; margin: .6rem .4rem 0 0; }
+  button:disabled { opacity: .5; cursor: default; }
+  .warn { border-color: #d9a400; background: #d9a40018; font-size: .88rem; }
+  .res { font-weight: 600; margin-top: .6rem; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  small { opacity: .7; }
+  .masked { -webkit-text-security: disc; }
+  @supports not (-webkit-text-security: disc) { .masked { filter: blur(6px); } }
+</style>
+</head>
+<body>
+<h1>ML-DSA-87 post-quantum wallet</h1>
+<small>FIPS 204 · RustCrypto <code>ml-dsa</code> compiled to WebAssembly · Cronos mainnet (chain id <span id="chain">25</span>) · everything runs locally in this page</small>
+
+<section class="warn">
+  <b>Demo only.</b> The address is <code>keccak256(ML-DSA public key)[12..]</code>. It looks like a Cronos address, but
+  Cronos accounts are secp256k1: this key <b>cannot sign Cronos transactions</b>, and funds sent to this address as a
+  plain account are <b>not recoverable</b>. Use it for off-chain signatures, or on-chain only behind a contract that
+  verifies ML-DSA. Do not put a mnemonic that protects real funds into this page.
+</section>
+
+<section>
+  <h2>1 · Wallet</h2>
+  <button id="gen" disabled>Generate random wallet</button>
+  <button id="restore" disabled>Restore from mnemonic below</button>
+  <button id="toggle" aria-pressed="false">Show mnemonic</button>
+  <label>Mnemonic (24 words, BIP-39)</label>
+  <textarea id="mnemonic" class="masked" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="click Generate, or paste a mnemonic and click Restore"></textarea>
+  <label>Address</label>
+  <input id="address" readonly />
+  <label>Public key (<span id="pklen">0</span> bytes, hex)</label>
+  <textarea id="pubkey" rows="3" spellcheck="false"></textarea>
+  <div id="walletErr" class="res bad"></div>
+</section>
+
+<section>
+  <h2>2 · Sign</h2>
+  <label>Message</label>
+  <textarea id="message" rows="2">Hello, post-quantum Cronos!</textarea>
+  <button id="sign" disabled>Sign message</button> <small id="signTime"></small>
+  <label>Signature (<span id="siglen">0</span> bytes, hex)</label>
+  <textarea id="signature" rows="6" spellcheck="false"></textarea>
+</section>
+
+<section>
+  <h2>3 · Verify</h2>
+  <small>Uses the public key, message, signature and address shown above. Edit any of them (e.g. change one letter of the
+  message or one hex digit of the signature) and verify again to see it fail. ML-DSA has no <code>ecrecover</code>, so the
+  verifier needs the public key and checks that it hashes to the address.</small>
+  <label>Claimed address</label>
+  <input id="claimed" spellcheck="false" />
+  <button id="verify" disabled>Verify</button>
+  <div id="rSig" class="res"></div>
+  <div id="rAddr" class="res"></div>
+</section>
+
+<script type="module">
+  const $ = (id) => document.getElementById(id);
+  let wasm, wallet;
+
+  function show(w) {
+    if (wallet) wallet.free();
+    wallet = w;
+    setMasked(true);
+    $('mnemonic').value = w.mnemonic;
+    $('address').value = w.address;
+    $('claimed').value = w.address;
+    $('pubkey').value = w.publicKey;
+    $('pklen').textContent = w.publicKey.length / 2;
+    $('signature').value = ''; $('siglen').textContent = 0; $('signTime').textContent = '';
+    $('rSig').textContent = ''; $('rAddr').textContent = '';
+    $('sign').disabled = false;
+  }
+  function guard(fn) {
+    return () => { $('walletErr').textContent = ''; try { fn(); } catch (e) { $('walletErr').textContent = String(e); } };
+  }
+  function setRes(el, ok, yes, no) {
+    el.textContent = (ok ? '✓ ' + yes : '✗ ' + no);
+    el.className = 'res ' + (ok ? 'ok' : 'bad');
+  }
+
+  function setMasked(m) {
+    $('mnemonic').classList.toggle('masked', m);
+    $('toggle').textContent = m ? 'Show mnemonic' : 'Hide mnemonic';
+    $('toggle').setAttribute('aria-pressed', String(!m));
+  }
+  $('toggle').onclick = () => setMasked(!$('mnemonic').classList.contains('masked'));
+
+  $('gen').onclick = guard(() => show(wasm.PqWallet.random()));
+  $('restore').onclick = guard(() => show(wasm.PqWallet.fromMnemonic($('mnemonic').value)));
+  $('sign').onclick = () => {
+    const t = performance.now();
+    const sig = wallet.sign($('message').value);
+    $('signature').value = sig;
+    $('siglen').textContent = sig.length / 2;
+    $('signTime').textContent = `signed in ${(performance.now() - t).toFixed(1)} ms`;
+    $('verify').disabled = false;
+    $('rSig').textContent = ''; $('rAddr').textContent = '';
+  };
+  $('verify').onclick = () => {
+    const [sigOk, addrOk, derived] =
+      wasm.verify($('pubkey').value, $('message').value, $('signature').value, $('claimed').value);
+    setRes($('rSig'), sigOk, 'Signature is valid for this message and public key', 'Signature is INVALID');
+    setRes($('rAddr'), addrOk, `Address matches public key (${derived})`,
+      `Address does NOT match public key (key hashes to ${derived || 'n/a'})`);
+  };
+
+  function start() {
+    wasm = window.wasmBindings;
+    $('chain').textContent = wasm.chainId();
+    $('gen').disabled = $('restore').disabled = false;
+  }
+  if (window.wasmBindings) start(); else addEventListener('TrunkApplicationStarted', start);
+</script>
+</body>
+</html>
